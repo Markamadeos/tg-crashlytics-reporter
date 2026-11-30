@@ -1003,3 +1003,101 @@ def test_analyze_one_reports_when_no_event_found(state):
     crashlytics = FakeCrashlytics([row("id1")], events={"id1": None})
     deps = analysis_deps(state, crashlytics=crashlytics)
     assert _analyze_one(CFG_ANALYSIS, deps, "id1", now=NOW, dry_run=True) == 1
+
+
+# --- non-fatal Mini App отчёт ----------------------------------------------
+
+def test_non_fatal_report_saved_and_button_attached(state, tmp_path):
+    nf_dir = tmp_path / "non_fatal"
+    cfg = replace(
+        CFG,
+        non_fatal_miniapp_url="https://t.me/test_bot/reports",
+        non_fatal_dir=str(nf_dir),
+    )
+    nf_row = replace(row("nf-1"), error_type="NON_FATAL", events_count=99)
+
+    class MultiCrash(FakeCrashlytics):
+        def top_issues(self, start, end, error_types, versions=None):
+            self.calls.append((start, end, error_types))
+            return [nf_row] if error_types == ("NON_FATAL",) else [row("fat-1")]
+
+    markups = []
+
+    class CaptureTG(FakeTelegram):
+        def send(self, messages, *, reply_markup=None):
+            markups.append(reply_markup)
+            return super().send(messages)
+
+    tg = CaptureTG()
+    run_once(cfg, Deps(crashlytics=MultiCrash(), state=state, telegram=tg), now=NOW)
+
+    # Non-fatal сохранился, кнопка ушла с постом, а state.db не тронут non-fatal'ом.
+    assert (nf_dir / "2026-08-26.json").is_file()
+    assert markups[0]["inline_keyboard"][0][0]["url"] == (
+        "https://t.me/test_bot/reports?startapp=2026-08-26"
+    )
+    assert state.diff_new([nf_row]) == [nf_row]
+
+
+def test_non_fatal_failure_does_not_block_fatal_digest(state, tmp_path):
+    cfg = replace(
+        CFG,
+        non_fatal_miniapp_url="https://t.me/test_bot/reports",
+        non_fatal_dir=str(tmp_path / "nf"),
+    )
+
+    class FailingNF(FakeCrashlytics):
+        def top_issues(self, start, end, error_types, versions=None):
+            if error_types == ("NON_FATAL",):
+                raise CrashlyticsError("nf boom")
+            return [row("fat-1")]
+
+    tg = FakeTelegram()
+    run_once(cfg, Deps(crashlytics=FailingNF(), state=state, telegram=tg), now=NOW)
+
+    assert any("Новые падения" in m for m in tg.sent)
+    assert any("Non-fatal отчёт не собран" in m for m in tg.sent)
+    assert state.last_success_at() == NOW
+
+
+def test_weekly_non_fatal_report_saved_and_button_attached(state, tmp_path):
+    monday = datetime(2026, 8, 31, 10, 0, tzinfo=timezone.utc)
+    nf_dir = tmp_path / "non_fatal"
+    cfg = replace(
+        CFG,
+        non_fatal_miniapp_url="https://t.me/test_bot/reports",
+        non_fatal_dir=str(nf_dir),
+    )
+    nf_cur = replace(row("nf-1"), error_type="NON_FATAL", events_count=200)
+    nf_prev = replace(row("nf-1"), error_type="NON_FATAL", events_count=150)
+
+    class WeeklyCrash(FakeCrashlytics):
+        def __init__(self):
+            super().__init__([row("fat-1")])
+            self.nf_calls = 0
+
+        def top_issues(self, start, end, error_types, versions=None):
+            self.calls.append((start, end, error_types))
+            if error_types == ("NON_FATAL",):
+                self.nf_calls += 1
+                # 1-й — дневной, 2-й — текущая неделя, 3-й — прошлая неделя
+                return [nf_prev] if self.nf_calls == 3 else [nf_cur]
+            return [row("fat-1")]
+
+    markups = []
+
+    class CaptureTG(FakeTelegram):
+        def send(self, messages, *, reply_markup=None):
+            markups.append(reply_markup)
+            return super().send(messages)
+
+    tg = CaptureTG()
+    run_once(cfg, Deps(crashlytics=WeeklyCrash(), state=state, telegram=tg), now=monday)
+
+    assert (nf_dir / "2026-08-31.json").is_file()
+    assert (nf_dir / "w_2026-08-31.json").is_file()
+    # Первый пост — дневной, второй — недельный со своей кнопкой
+    assert len(markups) == 2
+    assert markups[0]["inline_keyboard"][0][0]["url"].endswith("startapp=2026-08-31")
+    assert markups[1]["inline_keyboard"][0][0]["url"].endswith("startapp=w_2026-08-31")
+    assert "неделю" in markups[1]["inline_keyboard"][0][0]["text"]

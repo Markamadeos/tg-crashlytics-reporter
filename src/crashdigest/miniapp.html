@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title></title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #0f1115);
+    --bg2: var(--tg-theme-secondary-bg-color, #181c24);
+    --text: var(--tg-theme-text-color, #eef1f6);
+    --hint: var(--tg-theme-hint-color, #8e98a8);
+    --link: var(--tg-theme-link-color, #58a6ff);
+    --accent: var(--tg-theme-button-color, #2f81f7);
+    --accent-text: var(--tg-theme-button-text-color, #ffffff);
+    --border: color-mix(in srgb, var(--hint) 22%, transparent);
+    --danger: #f85149;
+    --ok: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 12px 12px 28px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; margin-bottom: 6px;
+  }
+  h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  select, input[type="search"], input[type="text"] {
+    background: var(--bg2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 10px; font: inherit; outline: none;
+  }
+  select:focus, input:focus { border-color: var(--accent); }
+  .meta { color: var(--hint); font-size: 12px; margin-bottom: 12px; }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 8px; margin-bottom: 12px;
+  }
+  .kpi {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px;
+  }
+  .kpi .label { color: var(--hint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .val { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .sub { color: var(--hint); font-size: 11px; margin-top: 1px; }
+
+  .controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .search-row { display: flex; gap: 6px; }
+  .search-row input { flex: 1; min-width: 0; }
+  .btn {
+    background: var(--bg2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 7px 10px; font: 13px/1.2 inherit; cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .btn-ghost {
+    background: transparent; border: 1px solid transparent;
+    color: var(--hint); padding: 4px 7px; border-radius: 8px; cursor: pointer;
+    font-size: 13px;
+  }
+  .btn-ghost:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .bar-label { color: var(--hint); font-size: 12px; margin-right: 2px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+    color: var(--text);
+  }
+  .chip.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .chip.muted { color: var(--hint); border-style: dashed; }
+  .chip .x { opacity: 0.75; font-weight: 700; }
+
+  .table-wrap {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; }
+  thead th {
+    text-align: left; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--hint); padding: 9px 10px;
+    border-bottom: 1px solid var(--border); cursor: pointer; user-select: none;
+    white-space: nowrap;
+  }
+  thead th.num { text-align: right; }
+  thead th.sorted { color: var(--text); }
+  tbody tr { border-bottom: 1px solid var(--border); }
+  tbody tr:last-child { border-bottom: none; }
+  tbody tr.is-hidden-row { opacity: 0.48; }
+  td { padding: 10px; vertical-align: top; }
+  td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.act { width: 34px; text-align: right; padding-left: 2px; }
+
+  .issue-link {
+    color: var(--link); text-decoration: none; font-weight: 600;
+    word-break: break-word;
+  }
+  .issue-link:hover { text-decoration: underline; }
+  .issue-msg {
+    color: var(--text); font-size: 13px; margin-top: 2px;
+    word-break: break-word;
+  }
+  .issue-title {
+    color: var(--hint); font-size: 11px; margin-top: 3px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-all;
+  }
+  .issue-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--hint); }
+  .events-main { font-weight: 700; font-size: 14px; }
+  .events-share { color: var(--hint); font-size: 11px; margin-top: 2px; }
+  .delta-up { color: var(--danger); font-weight: 600; }
+  .delta-down { color: var(--ok); font-weight: 600; }
+  .delta-flat { color: var(--hint); }
+  .bar-mini {
+    height: 3px; border-radius: 2px; margin-top: 4px;
+    background: color-mix(in srgb, var(--hint) 18%, transparent);
+    overflow: hidden; min-width: 48px;
+  }
+  .bar-mini > i { display: block; height: 100%; background: var(--accent); }
+
+  .state-box {
+    text-align: center; padding: 36px 16px; color: var(--hint);
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 12px;
+  }
+  .state-box strong { color: var(--text); display: block; margin-bottom: 6px; font-size: 15px; }
+
+  .hide-sm { display: table-cell; }
+  .only-sm { display: none; }
+  @media (max-width: 620px) {
+    .hide-sm { display: none; }
+    .only-sm { display: inline; }
+    td { padding: 9px 8px; }
+    .kpi .val { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app" style="display:none">
+  <header>
+    <h1 id="title">Non-fatal отчёт</h1>
+    <select id="dateSelect" aria-label="Период отчёта" disabled></select>
+  </header>
+  <div class="meta" id="meta">Загрузка…</div>
+
+  <div class="kpis" id="kpis" style="display:none">
+    <div class="kpi">
+      <div class="label">Issue</div>
+      <div class="val" id="kpiIssues">—</div>
+      <div class="sub" id="kpiIssuesSub"></div>
+    </div>
+    <div class="kpi">
+      <div class="label">События</div>
+      <div class="val" id="kpiEvents">—</div>
+      <div class="sub" id="kpiEventsSub"></div>
+    </div>
+    <div class="kpi">
+      <div class="label">Юзеры</div>
+      <div class="val" id="kpiUsers">—</div>
+      <div class="sub" id="kpiUsersSub"></div>
+    </div>
+  </div>
+
+  <div class="controls" id="controls" style="display:none">
+    <div class="search-row">
+      <input id="search" type="search" placeholder="Поиск (или -слово чтобы исключить)…">
+      <button class="btn" id="addPatternBtn" type="button" title="Сохранить текстовое исключение">+ Скрыть текст</button>
+    </div>
+
+    <div class="bar">
+      <span class="bar-label">Сорт:</span>
+      <button class="chip active" data-sort="events">События ↓</button>
+      <button class="chip" data-sort="delta" id="sortDeltaChip" style="display:none">Δ неделя</button>
+      <button class="chip" data-sort="users">Юзеры</button>
+      <button class="chip" data-sort="sessions">Сессии</button>
+      <button class="chip" data-sort="class">Имя</button>
+      <span class="bar-label" style="margin-left:6px">От:</span>
+      <button class="chip active" data-min="0">Все</button>
+      <button class="chip" data-min="10">≥10</button>
+      <button class="chip" data-min="100">≥100</button>
+      <button class="chip" data-min="1000">≥1K</button>
+    </div>
+
+    <div class="bar" id="hiddenBar" style="display:none"></div>
+  </div>
+
+  <div id="content">
+    <div class="state-box"><strong>Загружаем отчёт…</strong></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) {
+    tg.ready();
+    tg.expand();
+  }
+
+  const STORAGE_IDS = "nf_hidden_ids_v1";
+  const STORAGE_PATTERNS = "nf_hidden_patterns_v1";
+  const REPORT_ID_RE = /^(?:w_)?\d{4}-\d{2}-\d{2}$/;
+
+  const state = {
+    dates: [],
+    report: null,
+    search: "",
+    minEvents: 0,
+    sortBy: "events",
+    sortDir: "desc",
+    showHidden: false,
+    hiddenIds: new Set(loadJson(STORAGE_IDS, [])),
+    hiddenPatterns: loadJson(STORAGE_PATTERNS, []),
+  };
+
+  function loadJson(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; }
+    catch { return fallback; }
+  }
+  function saveHidden() {
+    try {
+      localStorage.setItem(STORAGE_IDS, JSON.stringify([...state.hiddenIds]));
+      localStorage.setItem(STORAGE_PATTERNS, JSON.stringify(state.hiddenPatterns));
+    } catch {}
+  }
+
+  function fmtNum(n) {
+    return Number(n || 0).toLocaleString("ru-RU");
+  }
+  function fmtCompact(n) {
+    const abs = Math.abs(Number(n || 0));
+    const sign = Number(n || 0) < 0 ? "−" : "";
+    if (abs >= 1_000_000) return sign + (abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2) + "M";
+    if (abs >= 10_000) return sign + (abs / 1_000).toFixed(1) + "K";
+    return sign + fmtNum(abs);
+  }
+  function fmtDelta(d, compact = false) {
+    const v = Number(d || 0);
+    if (v === 0) return "0";
+    const body = compact ? fmtCompact(Math.abs(v)) : fmtNum(Math.abs(v));
+    return (v > 0 ? "+" : "−") + body;
+  }
+  function deltaClass(d) {
+    return d > 0 ? "delta-up" : d < 0 ? "delta-down" : "delta-flat";
+  }
+  function fmtPeriod(startIso, endIso, dateOnly = false) {
+    const f = (iso) => {
+      const d = new Date(iso);
+      if (isNaN(d)) return iso;
+      const p = (x) => String(x).padStart(2, "0");
+      const day = `${p(d.getDate())}.${p(d.getMonth()+1)}`;
+      return dateOnly ? day : `${day} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    return `${f(startIso)} → ${f(endIso)}`;
+  }
+  function fmtOptionLabel(id) {
+    return id.startsWith("w_")
+      ? `Неделя · ${id.slice(2)}`
+      : `День · ${id}`;
+  }
+
+  function initData() {
+    if (tg && tg.initData) return tg.initData;
+    return "";
+  }
+
+  function startParamId() {
+    const p = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param)
+      || new URLSearchParams(location.search).get("tgWebAppStartParam")
+      || "";
+    return REPORT_ID_RE.test(p) ? p : "";
+  }
+
+  async function api(path) {
+    const res = await fetch(path, {
+      headers: { "X-Telegram-Init-Data": initData() },
+      cache: "no-store",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(body.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return body;
+  }
+
+  function renderNotFound() {
+    document.title = "404 Not Found";
+    document.body.style.cssText = "margin:0;padding:16px;font:14px monospace;background:#fff;color:#000";
+    document.body.textContent = "404 Not Found";
+  }
+
+  function renderError(title, desc) {
+    document.getElementById("kpis").style.display = "none";
+    document.getElementById("controls").style.display = "none";
+    document.getElementById("meta").textContent = "";
+    const box = document.getElementById("content");
+    box.innerHTML = "";
+    const div = document.createElement("div");
+    div.className = "state-box";
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    const p = document.createElement("div");
+    p.textContent = desc || "";
+    div.append(strong, p);
+    box.appendChild(div);
+  }
+
+  function isHiddenIssue(item) {
+    if (state.hiddenIds.has(item.id)) return true;
+    const hay = `${item.class} ${item.message} ${item.title} ${item.subtitle}`.toLowerCase();
+    return state.hiddenPatterns.some((pat) => hay.includes(pat.toLowerCase()));
+  }
+
+  function matchesSearch(item, query) {
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return true;
+    const hay = `${item.class} ${item.message} ${item.title} ${item.subtitle} ${item.first_seen} ${item.last_seen}`.toLowerCase();
+    for (const tok of tokens) {
+      if (tok.startsWith("-") && tok.length > 1) {
+        if (hay.includes(tok.slice(1))) return false;
+      } else if (!hay.includes(tok)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function renderHiddenBar(hiddenCount) {
+    const bar = document.getElementById("hiddenBar");
+    bar.innerHTML = "";
+    if (!hiddenCount && !state.hiddenPatterns.length && !state.hiddenIds.size) {
+      bar.style.display = "none";
+      return;
+    }
+    bar.style.display = "flex";
+
+    if (hiddenCount > 0 || state.showHidden) {
+      const toggle = document.createElement("button");
+      toggle.className = "chip" + (state.showHidden ? " active" : " muted");
+      toggle.textContent = state.showHidden
+        ? `Скрытые показаны (${hiddenCount})`
+        : `Скрыто: ${hiddenCount}`;
+      toggle.onclick = () => { state.showHidden = !state.showHidden; renderTable(); };
+      bar.appendChild(toggle);
+    }
+
+    for (const pat of state.hiddenPatterns) {
+      const chip = document.createElement("button");
+      chip.className = "chip muted";
+      chip.title = "Нажмите, чтобы удалить правило";
+      chip.textContent = `− ${pat} `;
+      const x = document.createElement("span");
+      x.className = "x";
+      x.textContent = "×";
+      chip.appendChild(x);
+      chip.onclick = () => {
+        state.hiddenPatterns = state.hiddenPatterns.filter((p) => p !== pat);
+        saveHidden();
+        renderTable();
+      };
+      bar.appendChild(chip);
+    }
+
+    if (state.hiddenIds.size || state.hiddenPatterns.length) {
+      const clear = document.createElement("button");
+      clear.className = "chip muted";
+      clear.textContent = "Сбросить скрытые";
+      clear.onclick = () => {
+        state.hiddenIds.clear();
+        state.hiddenPatterns = [];
+        state.showHidden = false;
+        saveHidden();
+        renderTable();
+      };
+      bar.appendChild(clear);
+    }
+  }
+
+  function updateSortChips(isWeekly) {
+    document.getElementById("sortDeltaChip").style.display = isWeekly ? "" : "none";
+    const arrow = state.sortDir === "desc" ? "↓" : "↑";
+    const labels = { events: "События", delta: "Δ неделя", users: "Юзеры", sessions: "Сессии", class: "Имя" };
+    document.querySelectorAll("[data-sort]").forEach((el) => {
+      const k = el.dataset.sort;
+      el.classList.toggle("active", k === state.sortBy);
+      el.textContent = k === state.sortBy ? `${labels[k]} ${arrow}` : labels[k];
+    });
+  }
+
+  function renderTable() {
+    const report = state.report;
+    if (!report) return;
+
+    const isWeekly = report.kind === "weekly";
+    if (!isWeekly && state.sortBy === "delta") {
+      state.sortBy = "events";
+      state.sortDir = "desc";
+    }
+
+    const all = report.issues || [];
+    let hiddenCount = 0;
+    const visible = [];
+    for (const item of all) {
+      const hid = isHiddenIssue(item);
+      if (hid) hiddenCount++;
+      if (hid && !state.showHidden) continue;
+      if (item.events < state.minEvents) continue;
+      if (!matchesSearch(item, state.search)) continue;
+      visible.push({ item, hid });
+    }
+
+    const mult = state.sortDir === "desc" ? -1 : 1;
+    visible.sort((a, b) => {
+      const x = a.item, y = b.item;
+      if (state.sortBy === "class") {
+        return mult * x.class.localeCompare(y.class, "ru");
+      }
+      return mult * ((x[state.sortBy] || 0) - (y[state.sortBy] || 0));
+    });
+
+    const visEvents = visible.reduce((s, r) => s + (r.item.events || 0), 0);
+    const visUsers = visible.reduce((s, r) => s + (r.item.users || 0), 0);
+    const visDelta = isWeekly ? visible.reduce((s, r) => s + (r.item.delta || 0), 0) : 0;
+    const maxEvents = visible.reduce((m, r) => Math.max(m, r.item.events || 0), 1);
+
+    document.getElementById("kpiIssues").textContent = `${visible.length}`;
+    document.getElementById("kpiIssuesSub").textContent =
+      visible.length !== all.length ? `из ${all.length}` : (isWeekly ? "за неделю" : "за период");
+    document.getElementById("kpiEvents").textContent = fmtCompact(visEvents);
+    const evSubEl = document.getElementById("kpiEventsSub");
+    if (isWeekly) {
+      evSubEl.textContent = `Δ ${fmtDelta(visDelta, true)}` +
+        (visEvents !== report.total_events ? ` (из ${fmtCompact(report.total_events)})` : "");
+    } else {
+      evSubEl.textContent =
+        visEvents !== report.total_events ? `из ${fmtCompact(report.total_events)}` : fmtNum(visEvents);
+    }
+    document.getElementById("kpiUsers").textContent = fmtCompact(visUsers);
+    document.getElementById("kpiUsersSub").textContent =
+      report.total_users ? `всего ${fmtCompact(report.total_users)}` : "";
+
+    renderHiddenBar(hiddenCount);
+    updateSortChips(isWeekly);
+
+    const content = document.getElementById("content");
+    if (!visible.length) {
+      content.innerHTML = "";
+      const div = document.createElement("div");
+      div.className = "state-box";
+      const st = document.createElement("strong");
+      st.textContent = all.length ? "Ничего не подходит под фильтр" : "Non-fatal событий за период нет";
+      div.appendChild(st);
+      content.appendChild(div);
+      return;
+    }
+
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    const table = document.createElement("table");
+
+    const arrow = state.sortDir === "desc" ? " ↓" : " ↑";
+    const thead = document.createElement("thead");
+    const htr = document.createElement("tr");
+    const cols = [
+      { key: "class", label: "Ошибка", cls: "" },
+      { key: "events", label: "События", cls: "num" },
+      ...(isWeekly ? [{ key: "delta", label: "Δ", cls: "num hide-sm" }] : []),
+      { key: "users", label: "Юзеры", cls: "num hide-sm" },
+      { key: "sessions", label: "Сессии", cls: "num hide-sm" },
+      { key: null, label: "", cls: "act" },
+    ];
+    for (const c of cols) {
+      const th = document.createElement("th");
+      th.className = c.cls + (c.key && c.key === state.sortBy ? " sorted" : "");
+      th.textContent = c.label + (c.key && c.key === state.sortBy ? arrow : "");
+      if (c.key) th.onclick = () => setSort(c.key);
+      htr.appendChild(th);
+    }
+    thead.appendChild(htr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    for (const { item, hid } of visible) {
+      const tr = document.createElement("tr");
+      if (hid) tr.className = "is-hidden-row";
+
+      // Ошибка
+      const tdName = document.createElement("td");
+      const a = document.createElement("a");
+      a.className = "issue-link";
+      a.href = item.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = item.class || item.title || item.id;
+      a.onclick = (ev) => {
+        if (tg && tg.openLink) {
+          ev.preventDefault();
+          tg.openLink(item.url);
+        }
+      };
+      tdName.appendChild(a);
+
+      if (item.message) {
+        const msg = document.createElement("div");
+        msg.className = "issue-msg";
+        msg.textContent = item.message;
+        tdName.appendChild(msg);
+      }
+      if (item.title) {
+        const t = document.createElement("div");
+        t.className = "issue-title";
+        t.textContent = item.title;
+        tdName.appendChild(t);
+      }
+      const tags = document.createElement("div");
+      tags.className = "issue-tags";
+      tags.textContent = `v ${item.first_seen} → ${item.last_seen}` +
+        (isWeekly && item.prev_events === 0 ? " · NEW" : "");
+      tdName.appendChild(tags);
+      tr.appendChild(tdName);
+
+      // События (+ Δ / юзеры на мобильном)
+      const tdEv = document.createElement("td");
+      tdEv.className = "num";
+      const evMain = document.createElement("div");
+      evMain.className = "events-main";
+      evMain.textContent = fmtNum(item.events);
+      tdEv.appendChild(evMain);
+
+      const sharePct = visEvents ? ((item.events / visEvents) * 100) : 0;
+      const evSub = document.createElement("div");
+      evSub.className = "events-share";
+      if (isWeekly) {
+        const dSpan = document.createElement("span");
+        dSpan.className = "only-sm " + deltaClass(item.delta || 0);
+        dSpan.textContent = `${fmtDelta(item.delta || 0, true)} · `;
+        evSub.appendChild(dSpan);
+      } else {
+        const uSpan = document.createElement("span");
+        uSpan.className = "only-sm";
+        uSpan.textContent = `${fmtCompact(item.users)} юз. · `;
+        evSub.appendChild(uSpan);
+      }
+      evSub.appendChild(document.createTextNode(
+        `${sharePct < 0.1 ? "<0.1" : sharePct.toFixed(1)}%`
+      ));
+      tdEv.appendChild(evSub);
+
+      const bar = document.createElement("div");
+      bar.className = "bar-mini";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.max(2, Math.round((item.events / maxEvents) * 100))}%`;
+      bar.appendChild(fill);
+      tdEv.appendChild(bar);
+      tr.appendChild(tdEv);
+
+      // Δ (десктоп, только для недельных)
+      if (isWeekly) {
+        const tdD = document.createElement("td");
+        tdD.className = "num hide-sm";
+        const dVal = document.createElement("div");
+        dVal.className = deltaClass(item.delta || 0);
+        dVal.textContent = fmtDelta(item.delta || 0);
+        tdD.appendChild(dVal);
+        const was = document.createElement("div");
+        was.className = "events-share";
+        was.textContent = `было ${fmtCompact(item.prev_events || 0)}`;
+        tdD.appendChild(was);
+        tr.appendChild(tdD);
+      }
+
+      // Юзеры (десктоп)
+      const tdU = document.createElement("td");
+      tdU.className = "num hide-sm";
+      tdU.textContent = fmtNum(item.users);
+      tr.appendChild(tdU);
+
+      // Сессии (десктоп)
+      const tdS = document.createElement("td");
+      tdS.className = "num hide-sm";
+      tdS.textContent = fmtNum(item.sessions);
+      tr.appendChild(tdS);
+
+      // Скрыть / вернуть
+      const tdAct = document.createElement("td");
+      tdAct.className = "act";
+      const btn = document.createElement("button");
+      btn.className = "btn-ghost";
+      const isDirectHidden = state.hiddenIds.has(item.id);
+      btn.textContent = isDirectHidden ? "↺" : "✕";
+      btn.title = isDirectHidden ? "Вернуть событие" : "Скрыть это событие";
+      btn.onclick = () => {
+        if (isDirectHidden) state.hiddenIds.delete(item.id);
+        else state.hiddenIds.add(item.id);
+        saveHidden();
+        renderTable();
+      };
+      tdAct.appendChild(btn);
+      tr.appendChild(tdAct);
+
+      tbody.appendChild(tr);
+    }
+
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    content.innerHTML = "";
+    content.appendChild(wrap);
+  }
+
+  function setSort(key) {
+    if (state.sortBy === key) {
+      state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+    } else {
+      state.sortBy = key;
+      state.sortDir = key === "class" ? "asc" : "desc";
+    }
+    renderTable();
+  }
+
+  async function loadReport(reportId) {
+    const url = reportId ? `/api/report?date=${encodeURIComponent(reportId)}` : "/api/report";
+    const report = await api(url);
+    state.report = report;
+
+    const isWeekly = report.kind === "weekly";
+    document.title = `${report.app_name} · Non-fatal`;
+    document.getElementById("title").textContent =
+      isWeekly ? `${report.app_name} · Non-fatal (неделя)` : `${report.app_name} · Non-fatal`;
+    const versions = (report.versions || []).join(", ");
+    const periodText = isWeekly && report.prev_start
+      ? `${fmtPeriod(report.prev_start, report.prev_end, true)} vs ${fmtPeriod(report.start, report.end, true)}`
+      : fmtPeriod(report.start, report.end);
+    document.getElementById("meta").textContent =
+      `🗓 ${periodText}` + (versions ? ` · 📦 ${versions}` : "");
+    document.getElementById("kpis").style.display = "grid";
+    document.getElementById("controls").style.display = "flex";
+    const sel = document.getElementById("dateSelect");
+    if (report.date && [...sel.options].some((o) => o.value === report.date)) {
+      sel.value = report.date;
+    }
+    renderTable();
+  }
+
+  // Привязки UI
+  document.getElementById("search").addEventListener("input", (e) => {
+    state.search = e.target.value;
+    renderTable();
+  });
+
+  document.getElementById("addPatternBtn").addEventListener("click", () => {
+    const q = state.search.trim().replace(/^-+/, "");
+    const val = q || prompt("Скрыть все события, содержащие текст (например ThreatDetector):") || "";
+    const clean = val.trim();
+    if (!clean) return;
+    if (!state.hiddenPatterns.some((p) => p.toLowerCase() === clean.toLowerCase())) {
+      state.hiddenPatterns.push(clean);
+      saveHidden();
+    }
+    if (q) {
+      state.search = "";
+      document.getElementById("search").value = "";
+    }
+    renderTable();
+  });
+
+  document.querySelectorAll("[data-sort]").forEach((el) => {
+    el.addEventListener("click", () => setSort(el.dataset.sort));
+  });
+
+  document.querySelectorAll("[data-min]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.minEvents = Number(el.dataset.min) || 0;
+      document.querySelectorAll("[data-min]").forEach((b) =>
+        b.classList.toggle("active", b === el)
+      );
+      renderTable();
+    });
+  });
+
+  document.getElementById("dateSelect").addEventListener("change", async (e) => {
+    try { await loadReport(e.target.value); }
+    catch (err) { renderError("Не удалось загрузить отчёт", err.message); }
+  });
+
+  // Старт: если открыто вне Telegram (даже с подставленным ?tgWebAppStartParam), показываем 404.
+  (async () => {
+    if (!initData()) {
+      renderNotFound();
+      return;
+    }
+    document.getElementById("app").style.display = "";
+    try {
+      const { dates } = await api("/api/dates");
+      state.dates = dates || [];
+      const sel = document.getElementById("dateSelect");
+      sel.innerHTML = "";
+      for (const id of state.dates) {
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = fmtOptionLabel(id);
+        sel.appendChild(opt);
+      }
+      sel.disabled = !state.dates.length;
+
+      if (!state.dates.length) {
+        renderError("Архив пуст", "Ещё не собран ни один отчёт non-fatal.");
+        return;
+      }
+
+      const requested = startParamId();
+      const target = (requested && state.dates.includes(requested)) ? requested : state.dates[0];
+      await loadReport(target);
+    } catch (err) {
+      if (err.status === 401) {
+        renderNotFound();
+      } else if (err.status === 403) {
+        renderError("Доступ закрыт", "Отчёты доступны только участникам канала.");
+      } else {
+        renderError("Ошибка загрузки", err.message);
+      }
+    }
+  })();
+})();
+</script>
+</body>
+</html>

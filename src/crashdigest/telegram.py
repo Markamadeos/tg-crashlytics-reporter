@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Sequence
 
@@ -10,6 +11,8 @@ import requests
 API = "https://api.telegram.org"
 MAX_ATTEMPTS = 4
 BACKOFF_SECONDS = 5
+MEMBER_CACHE_TTL = 300
+MEMBER_STATUSES = frozenset({"creator", "administrator", "member"})
 
 # Сколько ждём автофорварда поста в группу обсуждений. Обычно он приходит за
 # секунду-две, но это Telegram, и дешевле подождать, чем потерять разбор.
@@ -52,6 +55,8 @@ class Telegram:
         # разные состояния, и второе не должно приводить к новому запросу
         # на каждое падение в дайджесте.
         self._linked: str | None | object = _UNSET
+        self._member_lock = threading.Lock()
+        self._member_cache: dict[int, tuple[bool, float]] = {}
 
     def _scrub(self, text: str) -> str:
         """Токен вшит в URL, и requests/urllib3 кладют его в текст сетевых
@@ -62,7 +67,8 @@ class Telegram:
         return text.replace(self._token, "***")
 
     def _rich(self, chat_id: str, message: str,
-              reply_to: int | None = None) -> dict:
+              reply_to: int | None = None,
+              reply_markup: dict | None = None) -> dict:
         payload = {
             "chat_id": chat_id,
             # skip_entity_detection: иначе `#` в тексте краша станет
@@ -73,9 +79,12 @@ class Telegram:
         }
         if reply_to is not None:
             payload["reply_to_message_id"] = str(reply_to)
+        if reply_markup is not None:
+            payload["reply_markup"] = json.dumps(reply_markup)
         return payload
 
-    def send(self, messages: Sequence[str]) -> list[int | None]:
+    def send(self, messages: Sequence[str], *,
+             reply_markup: dict | None = None) -> list[int | None]:
         """Дневные, недельные, стартовые сообщения — Markdown через rich.
 
         Возвращает id отправленных постов: под дневным постом потом вешаются
@@ -83,14 +92,49 @@ class Telegram:
         невозможно.
         """
         sent: list[int | None] = []
-        for message in messages:
+        last_idx = len(messages) - 1
+        for idx, message in enumerate(messages):
+            markup = reply_markup if idx == last_idx else None
             result = self._result(
-                f"{self._base}/sendRichMessage", self._rich(self._chat_id, message)
+                f"{self._base}/sendRichMessage",
+                self._rich(self._chat_id, message, reply_markup=markup),
             )
             sent.append(
                 result.get("message_id") if isinstance(result, dict) else None
             )
         return sent
+
+    def is_channel_member(self, user_id: int, *, clock=time.monotonic) -> bool:
+        """Состоит ли пользователь в канале (кэшируется на 5 минут)."""
+        now = clock()
+        with self._member_lock:
+            cached = self._member_cache.get(user_id)
+            if cached and cached[1] > now:
+                return cached[0]
+
+        try:
+            result = self._result(
+                f"{self._base}/getChatMember",
+                {"chat_id": self._chat_id, "user_id": str(user_id)},
+            )
+        except TelegramError as exc:
+            # 400 приходит, когда user_id никогда не пересекался с каналом.
+            if "HTTP 400" in str(exc):
+                allowed = False
+            else:
+                raise
+        else:
+            status = result.get("status") if isinstance(result, dict) else None
+            allowed = (
+                status in MEMBER_STATUSES
+                or (status == "restricted" and bool(result.get("is_member")))
+            )
+
+        with self._member_lock:
+            if len(self._member_cache) > 1000:
+                self._member_cache.clear()
+            self._member_cache[user_id] = (allowed, now + MEMBER_CACHE_TTL)
+        return allowed
 
     def linked_chat_id(self) -> str | None:
         """Группа обсуждений канала — та, где живут комментарии.

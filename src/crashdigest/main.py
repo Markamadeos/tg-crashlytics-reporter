@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from crashdigest import analysis, digest
+from crashdigest import analysis, digest, non_fatal, webapp
 from crashdigest.auth import TokenProvider
 from crashdigest.config import Config, ConfigError, load
 from crashdigest.crashlytics import CrashlyticsClient, CrashlyticsError, IssueRow
@@ -124,7 +124,16 @@ def _run(cfg: Config, deps: Deps, *, now: datetime, bootstrap: bool = False) -> 
     # к тому же умеет отказывать и шуметь в логах.
     cursor = _updates_cursor(cfg, deps) if new_rows else None
 
-    sent = deps.telegram.send(messages)   # сначала доставка…
+    reply_markup = _collect_non_fatal(
+        cfg, deps, start=start, end=end, versions=versions
+    ) if cfg.non_fatal_enabled else None
+
+    # сначала доставка…
+    sent = (
+        deps.telegram.send(messages, reply_markup=reply_markup)
+        if reply_markup is not None
+        else deps.telegram.send(messages)
+    )
     deps.state.record(rows, now)
     deps.state.mark_success(now)          # …и только потом сдвиг окна
     _log(f"отправлено: новых {len(new_rows)} из {len(rows)} в окне")
@@ -204,20 +213,115 @@ def _weekly_report(cfg: Config, deps: Deps, *, now: datetime,
     cur = deps.crashlytics.top_issues(*current, cfg.error_types, versions=names)
     prev = deps.crashlytics.top_issues(*previous, cfg.error_types, versions=names)
 
-    deps.telegram.send(
-        render_weekly(
-            weekly_growth(cur, prev),
+    reply_markup = _collect_weekly_non_fatal(
+        cfg, deps, current=current, previous=previous, versions=versions
+    ) if cfg.non_fatal_enabled else None
+
+    messages = render_weekly(
+        weekly_growth(cur, prev),
+        app_name=cfg.app_name,
+        project=cfg.project,
+        app_id=cfg.app_id,
+        versions=list(versions.display_versions),
+        previous=previous,
+        current=current,
+        prev_totals=week_totals(prev),
+        cur_totals=week_totals(cur),
+        top=cfg.weekly_top,
+    )
+    if reply_markup is not None:
+        deps.telegram.send(messages, reply_markup=reply_markup)
+    else:
+        deps.telegram.send(messages)
+
+
+def _collect_weekly_non_fatal(
+    cfg: Config, deps: Deps, *,
+    current: tuple[datetime, datetime],
+    previous: tuple[datetime, datetime],
+    versions: RecentVersions,
+) -> dict | None:
+    """Собирает недельный архив non-fatal со сравнением к прошлой неделе."""
+    try:
+        names = list(versions.display_names)
+        cur_nf = deps.crashlytics.top_issues(*current, ("NON_FATAL",), versions=names)
+        prev_nf = deps.crashlytics.top_issues(*previous, ("NON_FATAL",), versions=names)
+        start, end = current
+        report_id = f"w_{end.strftime('%Y-%m-%d')}"
+        report = non_fatal.build_report(
+            cur_nf,
+            report_date=report_id,
             app_name=cfg.app_name,
             project=cfg.project,
             app_id=cfg.app_id,
+            start=start,
+            end=end,
             versions=list(versions.display_versions),
-            previous=previous,
-            current=current,
-            prev_totals=week_totals(prev),
-            cur_totals=week_totals(cur),
-            top=cfg.weekly_top,
+            kind="weekly",
+            previous_rows=prev_nf,
+            previous_period=previous,
         )
-    )
+        non_fatal.save_report(cfg.non_fatal_dir, report)
+        non_fatal.prune_reports(
+            cfg.non_fatal_dir, cfg.non_fatal_retention_days, today=end.date()
+        )
+        _log(
+            f"non-fatal {report_id}: {report['issues_count']} issue, "
+            f"{report['total_events']} событий"
+        )
+        assert cfg.non_fatal_miniapp_url is not None
+        return non_fatal.miniapp_button(
+            cfg.non_fatal_miniapp_url, report_id, report["issues_count"], kind="weekly"
+        )
+    except Exception as exc:  # noqa: BLE001
+        detail = f"{type(exc).__name__}: {exc}"
+        _log(f"недельный non-fatal отчёт не собран: {detail}")
+        _notify_failure(deps, "Недельный non-fatal отчёт не собран", detail)
+        return None
+
+
+def _collect_non_fatal(
+    cfg: Config, deps: Deps, *, start: datetime, end: datetime,
+    versions: RecentVersions,
+) -> dict | None:
+    """Собирает дневной архив non-fatal и возвращает inline-кнопку Mini App.
+
+    Отказ не отменяет основной дайджест FATAL: non-fatal — отдельная надстройка,
+    не попадающая в state.db и LLM-разбор.
+    """
+    try:
+        nf_rows = deps.crashlytics.top_issues(
+            start, end, ("NON_FATAL",), versions=list(versions.display_names)
+        )
+        report_date = end.strftime("%Y-%m-%d")
+        report = non_fatal.build_report(
+            nf_rows,
+            report_date=report_date,
+            app_name=cfg.app_name,
+            project=cfg.project,
+            app_id=cfg.app_id,
+            start=start,
+            end=end,
+            versions=list(versions.display_versions),
+        )
+        non_fatal.save_report(cfg.non_fatal_dir, report)
+        removed = non_fatal.prune_reports(
+            cfg.non_fatal_dir, cfg.non_fatal_retention_days, today=end.date()
+        )
+        _log(
+            f"non-fatal {report_date}: {report['issues_count']} issue, "
+            f"{report['total_events']} событий"
+            + (f", удалено старых={removed}" if removed else "")
+        )
+        assert cfg.non_fatal_miniapp_url is not None
+        return non_fatal.miniapp_button(
+            cfg.non_fatal_miniapp_url, report_date, report["issues_count"]
+        )
+    except Exception as exc:  # noqa: BLE001
+        detail = f"{type(exc).__name__}: {exc}"
+        _log(f"non-fatal отчёт не собран: {detail}")
+        _notify_failure(deps, "Non-fatal отчёт не собран", detail)
+        return None
 
 
 def _first_post_id(sent) -> int | None:
@@ -388,6 +492,10 @@ def _log_startup_info(cfg: Config, deps: Deps, *, now: datetime) -> None:
     ]
     if cfg.analysis_enabled:
         parts.append(f"разбор={cfg.llm_model} (до {cfg.analyze_top})")
+    if cfg.non_fatal_enabled:
+        parts.append(f"non_fatal={cfg.non_fatal_dir} ({cfg.non_fatal_retention_days}д)")
+    if cfg.web_port:
+        parts.append(f"web=:{cfg.web_port}")
     _log(", ".join(parts))
 
 
@@ -479,16 +587,33 @@ def main(argv=None) -> int:
     should_stop = install_sigterm_handler()
     startup_now = local_clock()
     _log_startup_info(cfg, deps, now=startup_now)
-    _run_startup_catch_up(cfg, deps, now=startup_now)
 
-    def job() -> None:
-        run_once(cfg, deps, now=local_clock())
+    web_server = None
+    if cfg.web_port:
+        web_server = webapp.create_server(
+            "0.0.0.0",
+            cfg.web_port,
+            reports_dir=cfg.non_fatal_dir,
+            bot_token=cfg.bot_token,
+            is_member=deps.telegram.is_channel_member,
+        )
+        webapp.start_in_background(web_server)
 
-    run_forever(
-        job, cfg.schedule,
-        should_stop=should_stop,
-        on_error=lambda exc: _log(f"прогон упал, ждём следующего срока: {exc}"),
-    )
+    try:
+        _run_startup_catch_up(cfg, deps, now=startup_now)
+
+        def job() -> None:
+            run_once(cfg, deps, now=local_clock())
+
+        run_forever(
+            job, cfg.schedule,
+            should_stop=should_stop,
+            on_error=lambda exc: _log(f"прогон упал, ждём следующего срока: {exc}"),
+        )
+    finally:
+        if web_server is not None:
+            web_server.shutdown()
+            web_server.server_close()
     _log("остановлен по сигналу")
     return 0
 

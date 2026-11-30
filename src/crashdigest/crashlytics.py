@@ -36,6 +36,11 @@ class IssueRow:
     first_seen_version: str
     events_count: int
     impacted_users: int
+    uri: str = ""
+    impacted_sessions: int = 0
+    total_users: int = 0
+    total_sessions: int = 0
+    crash_free_users_pct: float | None = None
 
 
 def _as_int(value, field: str) -> int:
@@ -43,6 +48,20 @@ def _as_int(value, field: str) -> int:
         return int(value)
     except (TypeError, ValueError) as exc:
         raise SchemaError(f"поле {field} не число: {value!r}") from exc
+
+
+def _opt_int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _opt_float(value) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def parse_report(payload: dict) -> list[IssueRow]:
@@ -95,6 +114,11 @@ def parse_report(payload: dict) -> list[IssueRow]:
                 impacted_users=_as_int(
                     first.get("impactedUsersCount"), "impactedUsersCount"
                 ),
+                uri=issue.get("uri") or "",
+                impacted_sessions=_opt_int(first.get("impactedSessionsCount")),
+                total_users=_opt_int(first.get("totalUsersCount")),
+                total_sessions=_opt_int(first.get("totalSessionsCount")),
+                crash_free_users_pct=_opt_float(first.get("crashFreeUsersPercentage")),
             )
         )
     return rows

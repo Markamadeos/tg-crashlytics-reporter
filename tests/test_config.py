@@ -173,3 +173,29 @@ def test_unknown_crash_context_block_rejected():
         load({**BASE, "CRASH_CONTEXT": "breadcrumbs,logz"})
     assert "logz" in str(exc.value)
     assert "breadcrumbs" in str(exc.value)
+
+
+def test_non_fatal_defaults_disabled():
+    cfg = load(BASE)
+    assert cfg.non_fatal_enabled is False
+    assert cfg.non_fatal_dir == "/data/non_fatal"
+    assert cfg.non_fatal_retention_days == 30
+    assert cfg.web_port == 0
+
+
+def test_non_fatal_settings_parsed():
+    cfg = load({
+        **BASE,
+        "NON_FATAL_MINIAPP_URL": "https://t.me/my_bot/reports/",
+        "NON_FATAL_RETENTION_DAYS": "45",
+        "WEB_PORT": "8096",
+    })
+    assert cfg.non_fatal_enabled is True
+    assert cfg.non_fatal_miniapp_url == "https://t.me/my_bot/reports"
+    assert cfg.non_fatal_retention_days == 45
+    assert cfg.web_port == 8096
+
+
+def test_non_fatal_url_without_scheme_rejected():
+    with pytest.raises(ConfigError):
+        load({**BASE, "NON_FATAL_MINIAPP_URL": "t.me/my_bot/reports"})

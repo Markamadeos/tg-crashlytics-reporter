@@ -1,6 +1,7 @@
 """Загрузка и валидация настроек из окружения."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -70,6 +71,10 @@ class Config:
     llm_timeout: int = 120
     analyze_top: int = 5
     crash_context: tuple[str, ...] = ("breadcrumbs", "custom_keys", "user")
+    non_fatal_miniapp_url: str | None = None
+    non_fatal_dir: str = "/data/non_fatal"
+    non_fatal_retention_days: int = 30
+    web_port: int = 0
 
     @property
     def analysis_enabled(self) -> bool:
@@ -80,6 +85,10 @@ class Config:
         сообщения об отказе шлюза.
         """
         return bool(self.llm_base_url and self.llm_api_key and self.analyze_top)
+
+    @property
+    def non_fatal_enabled(self) -> bool:
+        return bool(self.non_fatal_miniapp_url)
 
 
 def load(env: Mapping[str, str]) -> Config:
@@ -141,6 +150,27 @@ def load(env: Mapping[str, str]) -> Config:
             + "; допустимы: " + ", ".join(CONTEXT_BLOCKS)
         )
 
+    non_fatal_miniapp_url = (
+        (env.get("NON_FATAL_MINIAPP_URL") or "").strip().rstrip("/") or None
+    )
+    if non_fatal_miniapp_url and not non_fatal_miniapp_url.startswith(
+        ("http://", "https://")
+    ):
+        raise ConfigError(
+            "NON_FATAL_MINIAPP_URL должен начинаться с http:// или https://, "
+            f"получено {non_fatal_miniapp_url!r}"
+        )
+    default_nf_dir = (
+        os.path.join(os.path.dirname(state_path), "non_fatal")
+        if state_path != ":memory:" and os.path.dirname(state_path)
+        else "non_fatal"
+    )
+    non_fatal_dir = (env.get("NON_FATAL_DIR") or "").strip() or default_nf_dir
+    non_fatal_retention_days = _int_setting(
+        env, "NON_FATAL_RETENTION_DAYS", 30, 1, 365
+    )
+    web_port = _int_setting(env, "WEB_PORT", 0, 0, 65535)
+
     return Config(
         project=env["CRASHLYTICS_PROJECT"].strip(),
         app_id=env["CRASHLYTICS_APP_ID"].strip(),
@@ -161,4 +191,8 @@ def load(env: Mapping[str, str]) -> Config:
         llm_timeout=llm_timeout,
         analyze_top=analyze_top,
         crash_context=crash_context,
+        non_fatal_miniapp_url=non_fatal_miniapp_url,
+        non_fatal_dir=non_fatal_dir,
+        non_fatal_retention_days=non_fatal_retention_days,
+        web_port=web_port,
     )

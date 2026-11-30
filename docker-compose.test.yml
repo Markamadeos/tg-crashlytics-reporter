@@ -30,6 +30,8 @@ services:
     volumes:
       - ./data-test:/data
       - ./secrets:/secrets:ro
+    ports:
+      - "127.0.0.1:8096:8096"
     # Сети прокси здесь нет намеренно: прод на этом же хосте ходит в Telegram
     # напрямую (в его compose блок networks закомментирован), а шлюз моделей —
     # сосед по локальной сети. Подключение к vpn-proxy_default меняло бы

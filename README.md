@@ -186,6 +186,10 @@ docker compose pull && docker compose up -d       # обновиться
 | `LLM_TIMEOUT` | нет | `120` | секунд на один запрос к модели, 10..600 |
 | `ANALYZE_TOP` | нет | `5` | сколько самых массовых падений разбирать за прогон, 0 — выключить |
 | `CRASH_CONTEXT` | нет | `breadcrumbs,custom_keys,user` | что прикладывать к стектрейсу |
+| `NON_FATAL_MINIAPP_URL` | нет | — | Direct Link Mini App (`https://t.me/<bot>/<app>`); пусто — non-fatal выключен |
+| `NON_FATAL_DIR` | нет | `<STATE_PATH>/../non_fatal` | каталог JSON-архива дневных и недельных non-fatal отчётов |
+| `NON_FATAL_RETENTION_DAYS` | нет | `30` | сколько дней хранить архив non-fatal, 1..365 |
+| `WEB_PORT` | нет | `0` | порт встроенного HTTP-сервера Mini App (0 — выключен) |
 
 **Про `ERROR_TYPES`.** По умолчанию только падения. ANR стоит включать
 осознанно: в реальном приложении разных ANR бывает в десятки раз больше, чем

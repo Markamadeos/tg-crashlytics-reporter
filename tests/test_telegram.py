@@ -316,3 +316,27 @@ def test_non_json_body_on_success_is_reported():
     with pytest.raises(TelegramError) as exc:
         client.linked_chat_id()
     assert "не JSON" in str(exc.value)
+
+
+def test_send_attaches_reply_markup_to_last_message():
+    client, session = tg(ok(), ok())
+    markup = {"inline_keyboard": [[{"text": "Open", "url": "https://t.me/b/app"}]]}
+    client.send(["part1", "part2"], reply_markup=markup)
+    assert "reply_markup" not in session.calls[0]["data"]
+    assert json.loads(session.calls[1]["data"]["reply_markup"]) == markup
+
+
+def test_is_channel_member_checks_status_caches_and_handles_400():
+    client, session = tg(
+        FakeResponse(200, {"ok": True, "result": {"status": "member"}}),
+        FakeResponse(200, {"ok": True, "result": {"status": "left"}}),
+        FakeResponse(400, {}, text="user not found"),
+    )
+    now = [100.0]
+    assert client.is_channel_member(1, clock=lambda: now[0]) is True
+    assert client.is_channel_member(1, clock=lambda: now[0] + 10) is True
+    assert len(session.calls) == 1  # взято из кэша
+    assert session.calls[0]["url"].endswith("/getChatMember")
+
+    assert client.is_channel_member(2, clock=lambda: now[0]) is False
+    assert client.is_channel_member(3, clock=lambda: now[0]) is False
