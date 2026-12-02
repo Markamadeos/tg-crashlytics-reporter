@@ -146,6 +146,7 @@ def _run(cfg: Config, deps: Deps, *, now: datetime, bootstrap: bool = False) -> 
             _analyze_and_comment(
                 cfg, deps, rows=new_rows, post_id=_first_post_id(sent),
                 cursor=cursor, start=start, end=end,
+                reply_markup=reply_markup,
             )
         except Exception as exc:  # noqa: BLE001
             _log(f"разбор крашей не собран: {type(exc).__name__}: {exc}")
@@ -351,7 +352,8 @@ def _updates_cursor(cfg: Config, deps: Deps) -> int | None:
 
 def _analyze_and_comment(cfg: Config, deps: Deps, *, rows, post_id: int | None,
                          cursor: int | None, start: datetime,
-                         end: datetime) -> None:
+                         end: datetime,
+                         reply_markup: dict | None = None) -> None:
     """Комментарии с разбором под дневным постом."""
     if post_id is None:
         raise RuntimeError(
@@ -378,24 +380,56 @@ def _analyze_and_comment(cfg: Config, deps: Deps, *, rows, post_id: int | None,
     # от порядка, в котором Crashlytics решит отдать строки.
     listed = sorted(rows, key=lambda r: r.events_count, reverse=True)[:cfg.analyze_top]
     _log(f"разбор: {len(listed)} из {len(rows)} новых, модель {cfg.llm_model}")
+    sent_count = 0
+    first_comment_id: int | None = None
     for row in listed:
         try:
-            _comment_one(cfg, deps, row=row, start=start, end=end,
-                         chat_id=linked, reply_to=reply_to)
+            sent, comment_id = _comment_one(
+                cfg, deps, row=row, start=start, end=end,
+                chat_id=linked, reply_to=reply_to,
+            )
+            if sent:
+                sent_count += 1
+                if first_comment_id is None and isinstance(comment_id, int):
+                    first_comment_id = comment_id
         except Exception as exc:  # noqa: BLE001
             # Поштучно и без сообщения в канал: один сломавшийся разбор не
             # должен лишить разбора остальные и не стоит отдельной паники в
             # канале — пост с таблицей уже на месте.
             _log(f"разбор {row.issue_id} не собран: {type(exc).__name__}: {exc}")
 
+    if reply_markup is not None and sent_count and first_comment_id is not None:
+        _attach_comments_button(
+            deps, post_id=post_id, comment_id=first_comment_id,
+            count=sent_count, reply_markup=reply_markup,
+        )
+
+
+def _attach_comments_button(
+    deps: Deps, *, post_id: int, comment_id: int, count: int,
+    reply_markup: dict,
+) -> None:
+    # Inline-кнопка на посте канала скрывает нативную плашку комментариев;
+    # добавляем вторую кнопку со ссылкой прямо на ветку разборов.
+    try:
+        url = deps.telegram.comment_url(post_id, comment_id)
+        if not url:
+            return
+        rows = list(reply_markup.get("inline_keyboard", []))
+        rows.append([{"text": f"💬 Разбор от LLM ({count})", "url": url}])
+        deps.telegram.edit_reply_markup(post_id, {"inline_keyboard": rows})
+    except Exception as exc:  # noqa: BLE001
+        _log(f"кнопка разбора не добавлена: {type(exc).__name__}: {exc}")
+
 
 def _comment_one(cfg: Config, deps: Deps, *, row: IssueRow, start: datetime,
-                 end: datetime, chat_id: str, reply_to: int) -> None:
+                 end: datetime, chat_id: str, reply_to: int) -> tuple[bool, int | None]:
     text = _render_analysis(cfg, deps, row=row, start=start, end=end)
     if text is None:
-        return
-    deps.telegram.send_comment(text, chat_id=chat_id, reply_to=reply_to)
+        return False, None
+    comment_id = deps.telegram.send_comment(text, chat_id=chat_id, reply_to=reply_to)
     _log(f"разбор {row.issue_id} отправлен")
+    return True, comment_id
 
 
 def _render_analysis(cfg: Config, deps: Deps, *, row: IssueRow,

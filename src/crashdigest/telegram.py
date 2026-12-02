@@ -54,7 +54,7 @@ class Telegram:
         # _UNSET, а не None: «ещё не спрашивали» и «канал без обсуждений» —
         # разные состояния, и второе не должно приводить к новому запросу
         # на каждое падение в дайджесте.
-        self._linked: str | None | object = _UNSET
+        self._chat: dict | None | object = _UNSET
         self._member_lock = threading.Lock()
         self._member_cache: dict[int, tuple[bool, float]] = {}
 
@@ -136,6 +136,12 @@ class Telegram:
             self._member_cache[user_id] = (allowed, now + MEMBER_CACHE_TTL)
         return allowed
 
+    def _chat_info(self) -> dict | None:
+        if self._chat is _UNSET:
+            result = self._result(f"{self._base}/getChat", {"chat_id": self._chat_id})
+            self._chat = result if isinstance(result, dict) else None
+        return self._chat
+
     def linked_chat_id(self) -> str | None:
         """Группа обсуждений канала — та, где живут комментарии.
 
@@ -144,11 +150,22 @@ class Telegram:
         расхождение между ними никак не обнаруживалось бы до первого
         комментария, ушедшего не туда.
         """
-        if self._linked is _UNSET:
-            result = self._result(f"{self._base}/getChat", {"chat_id": self._chat_id})
-            linked = result.get("linked_chat_id") if isinstance(result, dict) else None
-            self._linked = str(linked) if linked is not None else None
-        return self._linked
+        chat = self._chat_info()
+        linked = chat.get("linked_chat_id") if chat else None
+        return str(linked) if linked is not None else None
+
+    def comment_url(self, post_id: int, comment_id: int) -> str | None:
+        """Прямая ссылка на комментарий под постом канала (публичного или приватного)."""
+        chat = self._chat_info()
+        username = chat.get("username") if chat else None
+        if isinstance(username, str) and username:
+            return f"https://t.me/{username}/{post_id}?comment={comment_id}"
+        chat_id = str(chat.get("id", "")) if chat else ""
+        if not chat_id:
+            chat_id = self._chat_id
+        if chat_id.startswith("-100") and chat_id[4:].isdigit():
+            return f"https://t.me/c/{chat_id[4:]}/{post_id}?comment={comment_id}"
+        return None
 
     def updates_cursor(self) -> int | None:
         """Номер, с которого смотреть обновления. Снимается ДО отправки поста.
@@ -207,11 +224,23 @@ class Telegram:
             if clock() >= deadline:
                 return None
 
-    def send_comment(self, message: str, *, chat_id: str, reply_to: int) -> None:
+    def send_comment(self, message: str, *, chat_id: str, reply_to: int) -> int | None:
         """Комментарий под постом: ответ на автофорвард в группе обсуждений."""
-        self._post(
+        result = self._result(
             f"{self._base}/sendRichMessage",
             self._rich(chat_id, message, reply_to=reply_to),
+        )
+        return result.get("message_id") if isinstance(result, dict) else None
+
+    def edit_reply_markup(self, message_id: int, reply_markup: dict) -> None:
+        """Обновляет inline-клавиатуру уже отправленного поста канала."""
+        self._post(
+            f"{self._base}/editMessageReplyMarkup",
+            {
+                "chat_id": self._chat_id,
+                "message_id": str(message_id),
+                "reply_markup": json.dumps(reply_markup),
+            },
         )
 
     def send_plain(self, messages: Sequence[str]) -> None:

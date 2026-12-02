@@ -302,7 +302,7 @@ def test_webhook_conflict_is_not_retried():
 
 def test_comment_replies_in_the_discussion_group():
     client, session = tg(FakeResponse(200, {"result": {"message_id": 50}}))
-    client.send_comment("разбор", chat_id="-1002222", reply_to=42)
+    assert client.send_comment("разбор", chat_id="-1002222", reply_to=42) == 50
 
     call = session.calls[0]
     assert call["url"].endswith("/sendRichMessage")
@@ -340,3 +340,29 @@ def test_is_channel_member_checks_status_caches_and_handles_400():
 
     assert client.is_channel_member(2, clock=lambda: now[0]) is False
     assert client.is_channel_member(3, clock=lambda: now[0]) is False
+
+
+def test_comment_url_uses_cached_chat_for_private_and_public_channels():
+    priv, session = tg(
+        FakeResponse(200, {"result": {"id": -1001234567, "linked_chat_id": -1002222}})
+    )
+    assert priv.linked_chat_id() == "-1002222"
+    assert priv.comment_url(100, 55) == "https://t.me/c/1234567/100?comment=55"
+    assert len(session.calls) == 1  # getChat уже закэширован
+
+    pub, _ = tg(
+        FakeResponse(200, {"result": {"id": -1001234567, "username": "my_channel"}})
+    )
+    assert pub.comment_url(100, 55) == "https://t.me/my_channel/100?comment=55"
+
+
+def test_edit_reply_markup_calls_telegram_api():
+    client, session = tg(FakeResponse(200, {"ok": True, "result": {}}))
+    markup = {"inline_keyboard": [[{"text": "A", "url": "https://t.me/a"}]]}
+    client.edit_reply_markup(100, markup)
+
+    call = session.calls[0]
+    assert call["url"].endswith("/editMessageReplyMarkup")
+    assert call["data"]["chat_id"] == "-100"
+    assert call["data"]["message_id"] == "100"
+    assert json.loads(call["data"]["reply_markup"]) == markup

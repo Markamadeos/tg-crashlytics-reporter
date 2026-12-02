@@ -1101,3 +1101,94 @@ def test_weekly_non_fatal_report_saved_and_button_attached(state, tmp_path):
     assert markups[0]["inline_keyboard"][0][0]["url"].endswith("startapp=2026-08-31")
     assert markups[1]["inline_keyboard"][0][0]["url"].endswith("startapp=w_2026-08-31")
     assert "неделю" in markups[1]["inline_keyboard"][0][0]["text"]
+
+
+def test_analysis_appends_comments_button_when_miniapp_button_present(state, tmp_path):
+    """Inline-кнопка Mini App скрывает плашку комментариев в канале — после
+    отправки разборов пост получает вторую кнопку со ссылкой на ветку."""
+    cfg = replace(
+        CFG_ANALYSIS,
+        non_fatal_miniapp_url="https://t.me/test_bot/reports",
+        non_fatal_dir=str(tmp_path / "nf"),
+    )
+    nf_row = replace(row("nf-1"), error_type="NON_FATAL", events_count=99)
+
+    class MultiCrash(FakeCrashlytics):
+        def top_issues(self, start, end, error_types, versions=None):
+            return [nf_row] if error_types == ("NON_FATAL",) else [row("a"), row("b")]
+
+    class MarkupTG(FakeTelegram):
+        def __init__(self):
+            super().__init__()
+            self.edited = []
+
+        def send(self, messages, *, reply_markup=None):
+            return super().send(messages)
+
+        def send_comment(self, message, *, chat_id, reply_to):
+            super().send_comment(message, chat_id=chat_id, reply_to=reply_to)
+            return 500 + len(self.comments)
+
+        def comment_url(self, post_id, comment_id):
+            return f"https://t.me/c/999/{post_id}?comment={comment_id}"
+
+        def edit_reply_markup(self, message_id, reply_markup):
+            self.edited.append((message_id, reply_markup))
+
+    tg = MarkupTG()
+    deps = analysis_deps(state, crashlytics=MultiCrash(), tg=tg)
+    run_once(cfg, deps, now=NOW)
+
+    assert len(tg.comments) == 2
+    assert len(tg.edited) == 1
+    msg_id, markup = tg.edited[0]
+    assert msg_id == 1000
+    kb = markup["inline_keyboard"]
+    assert len(kb) == 2
+    assert kb[0][0]["url"] == "https://t.me/test_bot/reports?startapp=2026-08-26"
+    assert kb[1][0]["text"] == "💬 Разбор от LLM (2)"
+    assert kb[1][0]["url"] == "https://t.me/c/999/1000?comment=501"
+
+
+def test_analysis_without_miniapp_does_not_edit_reply_markup(state):
+    """Без кнопки Mini App нативная плашка комментариев в канале на месте."""
+    class GuardTG(FakeTelegram):
+        def send_comment(self, message, *, chat_id, reply_to):
+            super().send_comment(message, chat_id=chat_id, reply_to=reply_to)
+            return 501
+
+        def edit_reply_markup(self, message_id, reply_markup):
+            raise AssertionError("edit_reply_markup не должен вызываться без reply_markup")
+
+    deps = analysis_deps(state, rows=[row("a")], tg=GuardTG())
+    run_once(CFG_ANALYSIS, deps, now=NOW)
+    assert len(deps.telegram.comments) == 1
+
+
+def test_edit_reply_markup_failure_does_not_fail_run(state, tmp_path):
+    cfg = replace(
+        CFG_ANALYSIS,
+        non_fatal_miniapp_url="https://t.me/test_bot/reports",
+        non_fatal_dir=str(tmp_path / "nf"),
+    )
+
+    class BrokenEditTG(FakeTelegram):
+        def send(self, messages, *, reply_markup=None):
+            return super().send(messages)
+
+        def send_comment(self, message, *, chat_id, reply_to):
+            super().send_comment(message, chat_id=chat_id, reply_to=reply_to)
+            return 501
+
+        def comment_url(self, post_id, comment_id):
+            return f"https://t.me/c/999/{post_id}?comment={comment_id}"
+
+        def edit_reply_markup(self, message_id, reply_markup):
+            raise TelegramError("edit failed")
+
+    tg = BrokenEditTG()
+    deps = analysis_deps(state, rows=[row("a")], tg=tg)
+    run_once(cfg, deps, now=NOW)
+
+    assert len(tg.comments) == 1
+    assert not any("Разбор крашей не собран" in m for m in tg.sent)
