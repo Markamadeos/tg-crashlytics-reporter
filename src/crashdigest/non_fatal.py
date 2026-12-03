@@ -182,5 +182,6 @@ def miniapp_button(
         "inline_keyboard": [[{
             "text": label,
             "url": miniapp_link(base_url, report_id),
+            "style": "primary",
         }]]
     }

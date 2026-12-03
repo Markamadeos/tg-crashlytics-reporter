@@ -1142,6 +1142,7 @@ def test_analysis_appends_comments_button_when_miniapp_button_present(state, tmp
     assert msg_id == 1000
     kb = markup["inline_keyboard"]
     assert len(kb) == 2
+    assert [row[0]["style"] for row in kb] == ["primary", "primary"]
     assert kb[0][0]["url"] == "https://t.me/test_bot/reports?startapp=2026-08-26"
     assert kb[1][0]["text"] == "💬 Разбор от LLM (2)"
     assert kb[1][0]["url"] == "https://t.me/c/999/42/501"

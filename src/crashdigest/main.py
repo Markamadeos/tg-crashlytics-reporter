@@ -417,7 +417,7 @@ def _attach_comments_button(
             _log("кнопка разбора не добавлена: неверные ID ветки обсуждений")
             return
         rows = list(reply_markup.get("inline_keyboard", []))
-        rows.append([{"text": f"💬 Разбор от LLM ({count})", "url": url}])
+        rows.append([{"text": f"💬 Разбор от LLM ({count})", "url": url, "style": "primary"}])
         deps.telegram.edit_reply_markup(post_id, {"inline_keyboard": rows})
     except Exception as exc:  # noqa: BLE001
         _log(f"кнопка разбора не добавлена: {type(exc).__name__}: {exc}")
