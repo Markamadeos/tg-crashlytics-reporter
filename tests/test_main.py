@@ -1119,7 +1119,7 @@ def test_analysis_appends_comments_button_when_miniapp_button_present(state, tmp
 
     class MarkupTG(FakeTelegram):
         def __init__(self):
-            super().__init__()
+            super().__init__(linked="-1000000000999", forward_id=42)
             self.edited = []
 
         def send(self, messages, *, reply_markup=None):
@@ -1128,9 +1128,6 @@ def test_analysis_appends_comments_button_when_miniapp_button_present(state, tmp
         def send_comment(self, message, *, chat_id, reply_to):
             super().send_comment(message, chat_id=chat_id, reply_to=reply_to)
             return 500 + len(self.comments)
-
-        def comment_url(self, post_id, comment_id):
-            return f"https://t.me/c/999/{post_id}?comment={comment_id}"
 
         def edit_reply_markup(self, message_id, reply_markup):
             self.edited.append((message_id, reply_markup))
@@ -1147,7 +1144,7 @@ def test_analysis_appends_comments_button_when_miniapp_button_present(state, tmp
     assert len(kb) == 2
     assert kb[0][0]["url"] == "https://t.me/test_bot/reports?startapp=2026-08-26"
     assert kb[1][0]["text"] == "💬 Разбор от LLM (2)"
-    assert kb[1][0]["url"] == "https://t.me/c/999/1000?comment=501"
+    assert kb[1][0]["url"] == "https://t.me/c/999/42/501"
 
 
 def test_analysis_without_miniapp_does_not_edit_reply_markup(state):
@@ -1180,15 +1177,14 @@ def test_edit_reply_markup_failure_does_not_fail_run(state, tmp_path):
             super().send_comment(message, chat_id=chat_id, reply_to=reply_to)
             return 501
 
-        def comment_url(self, post_id, comment_id):
-            return f"https://t.me/c/999/{post_id}?comment={comment_id}"
-
         def edit_reply_markup(self, message_id, reply_markup):
+            self.trace.append("edit")
             raise TelegramError("edit failed")
 
-    tg = BrokenEditTG()
+    tg = BrokenEditTG(linked="-1000000000999")
     deps = analysis_deps(state, rows=[row("a")], tg=tg)
     run_once(cfg, deps, now=NOW)
 
     assert len(tg.comments) == 1
+    assert "edit" in tg.trace
     assert not any("Разбор крашей не собран" in m for m in tg.sent)

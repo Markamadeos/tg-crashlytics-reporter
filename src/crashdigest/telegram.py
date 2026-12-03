@@ -28,6 +28,16 @@ class TelegramError(Exception):
 _UNSET = object()
 
 
+def discussion_url(chat_id: str, thread_id: int, comment_id: int) -> str | None:
+    """Ссылка на комментарий внутри ветки связанной супергруппы."""
+    if not chat_id.startswith("-") or not chat_id[1:].isdigit():
+        return None
+    group_id = -int(chat_id) - 10**12  # Bot API помечает ID супергрупп смещением.
+    if group_id <= 0 or thread_id <= 0 or comment_id <= 0:
+        return None
+    return f"https://t.me/c/{group_id}/{thread_id}/{comment_id}"
+
+
 def _retry_delay(response, attempt: int) -> float:
     """429 несёт своё значение задержки; всё прочее — линейный откат.
 
@@ -54,7 +64,7 @@ class Telegram:
         # _UNSET, а не None: «ещё не спрашивали» и «канал без обсуждений» —
         # разные состояния, и второе не должно приводить к новому запросу
         # на каждое падение в дайджесте.
-        self._chat: dict | None | object = _UNSET
+        self._linked: str | None | object = _UNSET
         self._member_lock = threading.Lock()
         self._member_cache: dict[int, tuple[bool, float]] = {}
 
@@ -136,12 +146,6 @@ class Telegram:
             self._member_cache[user_id] = (allowed, now + MEMBER_CACHE_TTL)
         return allowed
 
-    def _chat_info(self) -> dict | None:
-        if self._chat is _UNSET:
-            result = self._result(f"{self._base}/getChat", {"chat_id": self._chat_id})
-            self._chat = result if isinstance(result, dict) else None
-        return self._chat
-
     def linked_chat_id(self) -> str | None:
         """Группа обсуждений канала — та, где живут комментарии.
 
@@ -150,22 +154,11 @@ class Telegram:
         расхождение между ними никак не обнаруживалось бы до первого
         комментария, ушедшего не туда.
         """
-        chat = self._chat_info()
-        linked = chat.get("linked_chat_id") if chat else None
-        return str(linked) if linked is not None else None
-
-    def comment_url(self, post_id: int, comment_id: int) -> str | None:
-        """Прямая ссылка на комментарий под постом канала (публичного или приватного)."""
-        chat = self._chat_info()
-        username = chat.get("username") if chat else None
-        if isinstance(username, str) and username:
-            return f"https://t.me/{username}/{post_id}?comment={comment_id}"
-        chat_id = str(chat.get("id", "")) if chat else ""
-        if not chat_id:
-            chat_id = self._chat_id
-        if chat_id.startswith("-100") and chat_id[4:].isdigit():
-            return f"https://t.me/c/{chat_id[4:]}/{post_id}?comment={comment_id}"
-        return None
+        if self._linked is _UNSET:
+            result = self._result(f"{self._base}/getChat", {"chat_id": self._chat_id})
+            linked = result.get("linked_chat_id") if isinstance(result, dict) else None
+            self._linked = str(linked) if linked is not None else None
+        return self._linked
 
     def updates_cursor(self) -> int | None:
         """Номер, с которого смотреть обновления. Снимается ДО отправки поста.

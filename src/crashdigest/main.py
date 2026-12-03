@@ -21,7 +21,7 @@ from crashdigest.scheduler import (
     run_forever,
 )
 from crashdigest.state import State
-from crashdigest.telegram import Telegram
+from crashdigest.telegram import Telegram, discussion_url
 from crashdigest.versions import RecentVersions, recent_versions
 
 BOOTSTRAP_WINDOW = timedelta(days=90)
@@ -400,20 +400,21 @@ def _analyze_and_comment(cfg: Config, deps: Deps, *, rows, post_id: int | None,
 
     if reply_markup is not None and sent_count and first_comment_id is not None:
         _attach_comments_button(
-            deps, post_id=post_id, comment_id=first_comment_id,
-            count=sent_count, reply_markup=reply_markup,
+            deps, post_id=post_id, chat_id=linked, thread_id=reply_to,
+            comment_id=first_comment_id, count=sent_count, reply_markup=reply_markup,
         )
 
 
 def _attach_comments_button(
-    deps: Deps, *, post_id: int, comment_id: int, count: int,
-    reply_markup: dict,
+    deps: Deps, *, post_id: int, chat_id: str, thread_id: int,
+    comment_id: int, count: int, reply_markup: dict,
 ) -> None:
     # Inline-кнопка на посте канала скрывает нативную плашку комментариев;
     # добавляем вторую кнопку со ссылкой прямо на ветку разборов.
     try:
-        url = deps.telegram.comment_url(post_id, comment_id)
-        if not url:
+        url = discussion_url(chat_id, thread_id, comment_id)
+        if url is None:
+            _log("кнопка разбора не добавлена: неверные ID ветки обсуждений")
             return
         rows = list(reply_markup.get("inline_keyboard", []))
         rows.append([{"text": f"💬 Разбор от LLM ({count})", "url": url}])
